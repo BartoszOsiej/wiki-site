@@ -11,7 +11,7 @@ const GUIDE = [
   ["energy-research", "Energy Research"],
   ["supply-chain", "Supply chain & standards"],
   ["pdf-translator", "PDF Translator"],
-  ["tests", "Test Suites"],
+  ["tests", "Docs Tests"],
   ["update-flow", "Update Flow"],
 ];
 const PRODUCTS = [
@@ -87,6 +87,26 @@ function rewriteMdLinks(md, pageDir) {
 }
 
 let currentDir = "";
+let usedIds = new Set();
+
+/* GitHub-style heading slugs: lowercase, punctuation dropped, spaces to
+   hyphens. Underscores and hyphens survive so anchors written against the
+   old docs site keep working. Duplicate headings get -1, -2, ... */
+function slugify(text) {
+  let s = String(text)
+    .replace(/<[^>]*>/g, "")
+    .replace(/&[a-z]+;/gi, " ")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .trim()
+    .replace(/\s+/g, "-");
+  if (!s) s = "section";
+  let id = s, n = 1;
+  while (usedIds.has(id)) id = `${s}-${n++}`;
+  usedIds.add(id);
+  return id;
+}
+
 marked.use({
   gfm: true,
   breaks: false,
@@ -97,10 +117,15 @@ marked.use({
       if (t) href = t;
       return `<a href="${href}">${this.parser.parseInline(token.tokens)}</a>`;
     },
+    heading(token) {
+      const text = this.parser.parseInline(token.tokens);
+      return `<h${token.depth} id="${slugify(text)}">${text}</h${token.depth}>`;
+    },
   },
 });
 const render = (md, dir) => {
   currentDir = dir;
+  usedIds = new Set();
   return marked.parse(md);
 };
 
@@ -427,10 +452,11 @@ for (const meta of pageMeta) {
     `${clean}\n${VISUAL(title)}`);
 
   index.push({ slug: meta.rel.replace(/\.md$/i, ""), title, url, mdUrl, clean });
-  const descPara = clean
+  const descCandidates = clean
     .split(/\n\s*\n/)
-    .map((s) => s.trim())
-    .find((t) => t && !/^(#|<|\[|\||>|```|-\s|\d+\.\s)/.test(t)) || "";
+    .map((s) => s.trim().replace(/^(?:>\s*)+/gm, "").replace(/^[-*]\s+/gm, "").trim())
+    .filter((t) => t && !/^(#|<|!\[|\[|\||```|-{3,}|\d+[.)]\s)/.test(t));
+  const descPara = descCandidates.find((t) => t.length >= 40) || descCandidates[0] || "";
   let description = descPara
     .replace(/<[^>]*>/g, " ")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
