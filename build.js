@@ -32,6 +32,13 @@ const TITLES = { projects: "Projects" };
 for (const [s, t] of GUIDE) TITLES[s] = t;
 for (const [s, t] of PRODUCTS) TITLES[s] = t;
 
+const esc = (s) =>
+  String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
 const cleanH1 = (s) =>
   s
     .replace(/^[\s#]+/, "")
@@ -50,11 +57,33 @@ function walk(dir, base = dir) {
 
 function normTarget(href, pageDir) {
   if (/^(https?:|mailto:|#|data:)/.test(href)) return null;
-  const h = href.replace(/\.md$/i, "").replace(/^\/docs\//, "/").replace(/^docs\//, "");
-  if (h === "Home" || h === "home" || h === "") return "/";
-  if (h.startsWith("/")) return h.endsWith("/") ? h : h + "/";
+  const hashAt = href.indexOf("#");
+  const hash = hashAt === -1 ? "" : href.slice(hashAt);
+  const queryAt = href.indexOf("?");
+  const query = queryAt === -1 ? "" : href.slice(queryAt, hashAt === -1 ? undefined : hashAt);
+  let h = href.slice(0, hashAt === -1 ? undefined : hashAt).split("?")[0];
+  h = h.replace(/\.md$/i, "").replace(/^\/docs\//, "/").replace(/^docs\//, "");
+  if (h === "Home" || h === "home" || h === "") return "/" + hash;
+  /* Assets (PDF, images, archives) are files, not wiki pages — a trailing
+     slash would turn a working download into a 404. */
+  const isFile = path.posix.extname(h) !== "";
+  if (h.startsWith("/"))
+    return h + (isFile || h.endsWith("/") ? "" : "/") + query + hash;
   const joined = path.posix.normalize(path.posix.join(pageDir, h)).toLowerCase().replace(/\/$/, "");
-  return "/" + joined + "/";
+  return "/" + joined + (isFile ? "" : "/") + query + hash;
+}
+
+/* Markdown twins are consumed directly, away from the site root, so every
+   internal link is rewritten to the absolute wiki URL. Relative links that
+   stay relative break when the .md file is opened on its own. */
+function rewriteMdLinks(md, pageDir) {
+  const absolute = (href) => {
+    const t = normTarget(href, pageDir);
+    return t ? "https://wiki.hartwell-labs.pl" + t : href;
+  };
+  return md
+    .replace(/(\[[^\]]*\]\()([^)\s]+)(\))/g, (m, a, href, b) => a + absolute(href) + b)
+    .replace(/(<a\b[^>]*\bhref=")([^"]+)(")/gi, (m, a, href, b) => a + absolute(href) + b);
 }
 
 let currentDir = "";
@@ -119,14 +148,14 @@ function buildSidebar(current) {
   const productItems = PRODUCTS.map(([root, label]) => {
     const kids = childrenOf(root);
     const inSection = current === root || current.startsWith(root + "/");
-    const sub = kids.length
-      ? `<ul class="nav-sub-list">${kids
-          .map(
-            (p) =>
-              `<li><a href="/${p.key}/"${linkAttrs(p.key, current)}>${navLabel(p)}</a></li>`
-          )
-          .join("")}</ul>`
-      : "";
+    if (!kids.length)
+      return `<li><a href="/${root}/"${linkAttrs(root, current)}>${label}</a></li>`;
+    const sub = `<ul class="nav-sub-list">${kids
+      .map(
+        (p) =>
+          `<li><a href="/${p.key}/"${linkAttrs(p.key, current)}>${navLabel(p)}</a></li>`
+      )
+      .join("")}</ul>`;
     return `<li><details class="nav-sub"${inSection ? " open" : ""}>
 <summary><a href="/${root}/"${linkAttrs(root, current)}>${label}</a></summary>${sub}
 </details></li>`;
@@ -317,8 +346,8 @@ Motyw jest **jasny**. Jedyny ciemny element to bloki kodu (\`#0f172a\` tło,
 
 ### Layout
 
-- \`.container\`: \`max-width: 1080px\`, centrowany, padding 24px.
-- Nagłówek sticky, 64px, tło \`rgba(255,255,255,.88)\` + \`backdrop-filter: blur(10px)\`.
+- \`.container\`: \`max-width: 1140px\`, centrowany, padding 24px.
+- Nagłówek sticky, 64px, tło \`rgba(255,255,255,.92)\` + \`backdrop-filter: blur(12px)\`.
 - Układ dwukolumnowy: sidebar **286px** (sticky, \`top:64px\`, \`height: calc(100vh - 64px)\`,
   własny scroll, prawa linia \`--border\`) + treść \`max-width: 840px\`, padding \`34px 0 60px 46px\`.
 - Sidebar pokazuje wszystkie podstrony produktów w rozwijanych grupach (\`<details>\`);
@@ -389,33 +418,44 @@ for (const meta of pageMeta) {
 
   /* --- wersja .md tej strony (konwencja llmstxt.org) ---------------- */
   const mdUrl = url === "" ? "/index.md" : url.replace(/\/$/, "") + ".md";
-  const clean = md.replace(/^#\s+.*$/m, "").trim();
+  const clean = rewriteMdLinks(md, pageDir).replace(/^#\s+.*$/m, "").trim();
   fs.writeFileSync(path.join(OUT, mdUrl),
-    `---\ntitle: "${title}"\nurl: https://wiki.hartwell-labs.pl/${url}\nlang: en\n` +
+    `---\ntitle: "${title.replace(/"/g, '\\"')}"\nurl: https://wiki.hartwell-labs.pl/${url}\nlang: en\n` +
     `last_built: ${new Date().toISOString().slice(0, 10)}\ngenerator: wiki-site/build.js\n---\n\n` +
     `# ${title}\n\n> Markdown twin of https://wiki.hartwell-labs.pl/${url} — pelna tresc\n` +
     `> oraz specyfikacja wygladu na koncu. Konwencja: https://llmstxt.org\n\n` +
     `${clean}\n${VISUAL(title)}`);
 
-  index.push({ slug: meta.rel.replace(/\.md$/i, ""), title, url, mdUrl, md });
-  const descPara = clean.split(/\n\n|\n(?=[A-Z\d#])/m).find((l) => { const t = l.trim(); return t && !t.startsWith("#"); }) || "";
-  const description = descPara.replace(/^(```|\||>|-|\d+\.)\S*\s?/gm, "").replace(/[\n\r`]+/g, " ").trim().slice(0, 155) || "Hartwell Labs engineering documentation";
+  index.push({ slug: meta.rel.replace(/\.md$/i, ""), title, url, mdUrl, clean });
+  const descPara = clean
+    .split(/\n\s*\n/)
+    .map((s) => s.trim())
+    .find((t) => t && !/^(#|<|\[|\||>|```|-\s|\d+\.\s)/.test(t)) || "";
+  let description = descPara
+    .replace(/<[^>]*>/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[`*_~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (description.length > 155) description = description.slice(0, 152).replace(/\s+\S*$/, "") + "…";
+  if (!description) description = "Hartwell Labs engineering documentation";
   fs.writeFileSync(dest, `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="index, follow">
-<title>${title} · Hartwell Labs Docs</title>
-<meta name="description" content="${description}">
+<title>${esc(title)} · Hartwell Labs Docs</title>
+<meta name="description" content="${esc(description)}">
 <link rel="canonical" href="https://wiki.hartwell-labs.pl/${url}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Hartwell Labs">
-<meta property="og:title" content="${title}">
-<meta property="og:description" content="${description}">
+<meta property="og:title" content="${esc(title)}">
+<meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="https://wiki.hartwell-labs.pl/${url}">
 <meta property="og:image" content="https://hartwell-labs.pl/assets/og-cover.png">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="${title}">
-<meta name="twitter:description" content="${description}">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
 <meta name="twitter:image" content="https://hartwell-labs.pl/assets/og-cover.png">
 <meta name="theme-color" content="#4f46e5">
 <link rel="alternate" type="text/markdown" href="${mdUrl}">
@@ -468,7 +508,7 @@ fs.mkdirSync(path.join(OUT, ".well-known"), { recursive: true });
 fs.writeFileSync(path.join(OUT, ".well-known", "llms.txt"), llms);
 fs.writeFileSync(path.join(OUT, "llms-full.txt"),
   `# Hartwell Labs — Documentation (every page)\n\nGenerated ${new Date().toISOString().slice(0, 10)} · ${index.length} pages\n\n` +
-  index.map((p) => `\n\n---\n\n# ${p.title}\n\n*${abs(p.url)}*\n\n${p.md.trim()}`).join(""));
+  index.map((p) => `\n\n---\n\n# ${p.title}\n\n*${abs(p.url)}*\n\n${p.clean.trim()}`).join(""));
 
 fs.writeFileSync(path.join(OUT, "_headers"),
   "/*\n  Cache-Control: no-store\n\n/*.md\n  Content-Type: text/markdown; charset=utf-8\n\n/llms.txt\n  Content-Type: text/plain; charset=utf-8\n\n/llms-full.txt\n  Content-Type: text/plain; charset=utf-8\n");
