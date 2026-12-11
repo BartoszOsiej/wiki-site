@@ -23,6 +23,7 @@ const PRODUCTS = [
   ["projects/nv2-engine", "VIVIA"],
   ["projects/n2-mesh", "Meshcore"],
   ["projects/aurora-os", "Aurora"],
+  ["projects/hwl-os", "HWL OS"],
   ["projects/factorio-web-game", "Novactorio"],
   ["projects/prompt-inbox", "Promptbox"],
   ["projects/fastapi-url", "LinkShort"],
