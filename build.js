@@ -143,8 +143,15 @@ const pageMeta = pages.map((rel) => {
 });
 const byKey = new Map(pageMeta.map((p) => [p.key, p]));
 
+// Skrótowce muszą zachować wielkie litery — inaczej Title Case daje "Ai" i "Api".
+const ACRONYMS = {
+  ai: "AI", api: "API", cli: "CLI", gui: "GUI", tls: "TLS", pqc: "PQC",
+  ebpf: "eBPF", url: "URL", http: "HTTP", json: "JSON", cpu: "CPU", gpu: "GPU",
+  os: "OS", hwl: "HWL", id: "ID", dns: "DNS", ssh: "SSH",
+};
 const NAV_LABELS = {
   api: "API reference",
+  "api-reference": "API reference",
   "user-guide": "User guide",
   fleet: "Fleet & licensing",
   tests: "Tests",
@@ -156,7 +163,13 @@ const NAV_ORDER = [
 ];
 const navLabel = (p) => {
   const tail = p.key.split("/").pop();
-  return NAV_LABELS[tail] || tail.split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+  return (
+    NAV_LABELS[tail] ||
+    tail
+      .split("-")
+      .map((w) => ACRONYMS[w.toLowerCase()] || w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ")
+  );
 };
 const navRank = (p) => {
   const i = NAV_ORDER.indexOf(p.key.split("/").pop());
